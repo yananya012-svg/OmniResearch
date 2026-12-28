@@ -1,0 +1,11 @@
+OMNIRESEARCH LOCAL DEMO DOCUMENT — SYNTHETIC, FOR TESTING ONLY
+
+Project Atlas is a fictional university library pilot used to demonstrate RAG.
+The pilot started on 12 March 2025. It indexed 240 text-based PDF documents.
+Its local test collection contains 120 research notes, 80 lecture notes and 40 policy documents.
+The project lead is fictional engineer Mira Sen.
+
+The pilot's target is to return the top five relevant text passages for each question.
+During a simulated evaluation of 20 questions, 16 answers included relevant supporting passages.
+This is synthetic test data and not evidence about any real organization.
+The pilot does not perform OCR and does not automatically verify factual accuracy.
