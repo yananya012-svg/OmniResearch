@@ -44,7 +44,7 @@ function Activity({job}){
 function Report({job}){
   if(!job?.result)return null;
   const r=job.result;
-  return <section className="report panel"><div className="section-head"><div><div className="eyebrow">RESEARCH REPORT</div><h2>{r.title}</h2><p className="muted">{formatDate(job.created_at)} · {job.mode} · {job.source_mode}</p></div><button className="button primary" type="button" onClick={()=>downloadPdf("/api/research/"+job.id+"/pdf","omni-"+job.id+".pdf") }><Download size={17}/> PDF</button></div>
+  return <section className="report panel"><div className="section-head"><div><div className="eyebrow">RESEARCH REPORT</div><h2>{r.title}</h2><p className="muted">{formatDate(job.created_at)} · {job.mode} · {job.source_mode}</p></div><a className="button primary" href={API+"/api/research/"+job.id+"/pdf"} target="_blank" rel="noreferrer" download><Download size={17}/> PDF</a></div>
     <h3>Executive summary</h3><p className="long-text">{r.summary}</p>
     <div className="research-stats"><div><strong>{r.sources.length}</strong><span>Sources</span></div><div><strong>{r.claims.length}</strong><span>Claims assessed</span></div><div><strong>{r.claims.filter(c=>c.assessment==="supported").length}</strong><span>Model-assessed support</span></div></div>
     <h3>Evidence ledger</h3><p className="muted">Exact quotes are checked against retrieved excerpts. Support assessments come from the model, not independent verification.</p>

@@ -9,7 +9,7 @@ A single-user local MVP demonstrating a Gemini chatbot, semantic document RAG, a
 - Quick or Deep research with Web, Documents, or both; planner decides search queries. Tavily returns search excerpts; the document node performs semantic retrieval.
 - LangGraph executes five role-specific nodes. FastAPI records queued/running/completed/failed job and node state; React polls this state.
 - Claim-level citations and exact-quote validation, including mixed or insufficient evidence. A report writer synthesizes assessed claims; ReportLab exports the result to PDF.
-- Single-user SQLite and Chroma persistence. No public authentication, rate limiting, or production hosting.
+- Single-user SQLite and Chroma persistence. Public API routes require a server-side login session and per-IP usage limits.
 
 ## Architecture
 
@@ -66,6 +66,22 @@ The tests use temporary data and mocked Gemini/Tavily calls, so no API keys are 
 - ReportLab's standard PDF fonts are Latin-1/Windows-1252; unsupported Unicode characters are replaced in PDF output. The web UI supports Unicode. Downloaded web fonts require internet; fallback fonts are configured.
 - API/provider pricing, availability and models can change. Set GEMINI_MODEL to an exact available text-capable model when auto discovery does not work. Missing credentials are reported; no fabricated AI results.
 - The development server's in-process background jobs are not durable across restarts; SQLite still stores reports and history. A restarted in-flight job is marked failed and can be submitted again.
+
+## Live deployment
+
+- Frontend: https://omniresearch-ai-mu.vercel.app
+- Backend/API: https://omniresearch-api.onrender.com
+- API health: https://omniresearch-api.onrender.com/api/health
+
+The public deployment uses server-side login, HTTP rate limits and protected API routes. The frontend contains only the public backend URL. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
+
+### Production hosting limitations
+
+- Render Free Web Services spin down after inactivity and may take 50 seconds or more to start.
+- The deployed filesystem is ephemeral unless a paid persistent disk is configured. SQLite documents, messages and reports are not guaranteed to survive restarts or redeployments.
+- ChromaDB's local embedding cache and uploaded document vectors may be lost on Render restarts/deployments unless persistent storage is configured.
+- FastAPI in-process background tasks are not durable across Restarts. Do not use the free hosting setup for production-grade jobs.
+- Vercel serves the React build; API secrets remain in Render, not Vercel.
 
 ## Reference documentation
 - Gemini model discovery and content generation: https://ai.google.dev/api/models and https://ai.google.dev/api/generate-content
