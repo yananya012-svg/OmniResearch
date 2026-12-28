@@ -1,6 +1,6 @@
 import {useState, useEffect, useRef} from "react";
 import {Orbit, LayoutDashboard, Search, MessageSquare, Files, Network, FileText, History, ArrowUpRight, Globe, Sparkles, ShieldCheck, Menu, X, Database, Layers, UploadCloud, Send, Trash2, Download, ChevronDown, CheckCircle2, Clock, AlertCircle, BookOpen, Plus} from "lucide-react";
-import {api, API} from "./api";
+import {api, API, downloadPdf} from "./api";
 import "./App.css";
 
 const pages = [
@@ -44,7 +44,7 @@ function Activity({job}){
 function Report({job}){
   if(!job?.result)return null;
   const r=job.result;
-  return <section className="report panel"><div className="section-head"><div><div className="eyebrow">RESEARCH REPORT</div><h2>{r.title}</h2><p className="muted">{formatDate(job.created_at)} · {job.mode} · {job.source_mode}</p></div><a className="button primary" href={API+"/api/research/"+job.id+"/pdf"}><Download size={17}/> PDF</a></div>
+  return <section className="report panel"><div className="section-head"><div><div className="eyebrow">RESEARCH REPORT</div><h2>{r.title}</h2><p className="muted">{formatDate(job.created_at)} · {job.mode} · {job.source_mode}</p></div><button className="button primary" type="button" onClick={()=>downloadPdf("/api/research/"+job.id+"/pdf","omni-"+job.id+".pdf") }><Download size={17}/> PDF</button></div>
     <h3>Executive summary</h3><p className="long-text">{r.summary}</p>
     <div className="research-stats"><div><strong>{r.sources.length}</strong><span>Sources</span></div><div><strong>{r.claims.length}</strong><span>Claims assessed</span></div><div><strong>{r.claims.filter(c=>c.assessment==="supported").length}</strong><span>Model-assessed support</span></div></div>
     <h3>Evidence ledger</h3><p className="muted">Exact quotes are checked against retrieved excerpts. Support assessments come from the model, not independent verification.</p>
@@ -75,6 +75,9 @@ export default function App(){
   const [starting,setStarting]=useState(false);
   const [uploading,setUploading]=useState(false);
   const [file,setFile]=useState(null);
+  const [auth,setAuth]=useState(null);
+  const [loginUsername,setLoginUsername]=useState("");
+  const [loginPassword,setLoginPassword]=useState("");
   const uploadRef=useRef(null);
   const chatBottom=useRef(null);
   const selectedJobId=job?.id;
@@ -113,6 +116,9 @@ export default function App(){
     return()=>{cancelled=true;clearInterval(timer);};
   },[selectedJobId,job?.status]);
   useEffect(()=>{if(page==="AI Chat")chatBottom.current?.scrollIntoView({block:"nearest"});},[msgs,sending,page]);
+  useEffect(()=>{
+    api("/api/auth/me").then(setAuth).catch(()=>setAuth(false));
+  },[]);
 
   async function start(e){
     e.preventDefault();if(starting||activeJob(job))return;setStarting(true);setError("");setNotice("");
@@ -152,6 +158,8 @@ export default function App(){
   }
   async function reload(){try{await refresh();setNotice("Workspace refreshed.");setError("");}catch(e){setError(e.message);}}
   const searchPage=page==="Overview"||page==="New Research";
+  if(auth===null) return <div className="login-shell"><div className="login-card"><Orbit size={36}/><h1>OmniResearch<i>.</i></h1><p>Checking secure session…</p></div></div>;
+  if(auth===false) return <div className="login-shell"><form className="login-card" onSubmit={login}><Orbit size={36}/><div className="eyebrow">SECURE WORKSPACE</div><h1>OmniResearch<i>.</i></h1><p>Sign in to access research and AI tools.</p><ErrorNotice message={error}/><label>Username<input value={loginUsername} onChange={e=>setLoginUsername(e.target.value)} autoComplete="username" required/></label><label>Password<input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} autoComplete="current-password" required/></label><button className="button primary" type="submit">Sign in <ArrowUpRight size={17}/></button></form></div>;
   return <div className="app-shell">
     {menu&&<button className="backdrop" onClick={()=>setMenu(false)} aria-label="Close sidebar"/>}
     <aside className={"sidebar "+(menu?"open":"")}>
@@ -159,7 +167,7 @@ export default function App(){
       <button className="button primary new-investigation" onClick={()=>{navigate("New Research");setTopic("");}}><Plus size={18}/> New investigation</button>
       <div className="nav-label">Workspace</div>
       <nav>{pages.map(([name,Icon])=><button key={name} className={"nav-link "+(page===name?"active":"")} onClick={()=>navigate(name)} aria-current={page===name?"page":undefined}><Icon size={18}/>{name}<span/></button>)}</nav>
-      <div className="side-bottom"><div className="status"><span className={"dot "+(health?"online":"")}/><div><b>{health?"Backend connected":"Backend offline"}</b><small>{health?.gemini_configured?"Gemini configured":"Gemini key not configured"}<br/>{health?.web_configured?"Web search configured":"Web search key not configured"}</small></div></div><button className="button subtle" onClick={reload}>Refresh workspace</button></div>
+      <div className="side-bottom"><div className="status"><span className={"dot "+(health?"online":"")}/><div><b>{health?"Backend connected":"Backend offline"}</b><small>{health?.gemini_configured?"Gemini configured":"Gemini key not configured"}<br/>{health?.web_configured?"Web search configured":"Web search key not configured"}</small></div></div><button className="button subtle" onClick={reload}>Refresh workspace</button><button className="button subtle" onClick={logout}>Sign out</button></div>
     </aside>
     <main><header className="topbar"><div><button className="icon-button mobile-toggle" aria-label="Open navigation" onClick={()=>setMenu(true)}><Menu/></button><span>Workspace</span><span>/</span><strong>{page}</strong></div><span className="system-tag"><span className="dot online"/> Evidence-first AI</span></header>
     <div className="content">

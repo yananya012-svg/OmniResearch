@@ -7,6 +7,8 @@ from pathlib import Path
 
 TMP = tempfile.TemporaryDirectory()
 os.environ["OMNI_DATA_DIR"] = TMP.name
+os.environ["OMNI_AUTH_USERNAME"] = "test-user"
+os.environ["OMNI_AUTH_PASSWORD"] = "test-password"
 
 from fastapi.testclient import TestClient
 import storage
@@ -21,6 +23,7 @@ class SmokeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.client_context = TestClient(app)
         cls.client = cls.client_context.__enter__()
+        cls.client.post("/api/auth/login", json={"username":"test-user","password":"test-password"})
     @classmethod
     def tearDownClass(cls):
         cls.client_context.__exit__(None, None, None)

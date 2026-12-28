@@ -35,7 +35,12 @@ def init_db():
             source_mode TEXT NOT NULL, status TEXT NOT NULL,
             activity TEXT NOT NULL, result TEXT, error TEXT, created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
+            expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+        );
         """)
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now(),))
         # A local server restart cannot resume an in-flight job.
         db.execute("UPDATE jobs SET status='failed', error='Server restarted. Please run again.' WHERE status IN ('queued','running')")
 
@@ -109,3 +114,18 @@ def update_agent(job_id, agent, status, detail):
             if item["agent"] == agent:
                 item.update(status=status, detail=str(detail)[:300])
         db.execute("UPDATE jobs SET activity=? WHERE id=?", (json.dumps(activity), job_id))
+
+def create_session(token_hash, username, expires_at):
+    with connection() as db:
+        db.execute("INSERT INTO sessions(token_hash,username,expires_at,created_at) VALUES(?,?,?,?)",
+                   (token_hash, username, expires_at, now()))
+
+def valid_session(token_hash):
+    with connection() as db:
+        row = db.execute("SELECT username FROM sessions WHERE token_hash=? AND expires_at>?",
+                         (token_hash, now())).fetchone()
+    return dict(row)["username"] if row else None
+
+def revoke_session(token_hash):
+    with connection() as db:
+        db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
