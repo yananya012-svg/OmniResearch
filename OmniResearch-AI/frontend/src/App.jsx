@@ -156,7 +156,19 @@ export default function App(){
     if(sending||!window.confirm("Clear the saved conversation?"))return;
     try{await api("/api/chat",{method:"DELETE"});setMsgs([]);setError("");}catch(e){setError(e.message);}
   }
-  async function reload(){try{await refresh();setNotice("Workspace refreshed.");setError("");}catch(e){setError(e.message);}}
+  async function reload(){try{await refresh();setNotice("Workspace refreshed.");setError("");}catch(e){setError(e.message);}
+  }
+  async function login(e){
+    e.preventDefault();setError("");
+    try{
+      const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:loginUsername,password:loginPassword})});
+      setAuth(result);setLoginPassword("");await refresh();
+    }catch(e){setError(e.message);}
+  }
+  async function logout(){
+    try{await api("/api/auth/logout",{method:"POST"});setAuth(false);setMsgs([]);setJobs([]);setDocs([]);}
+    catch(e){setError(e.message);}
+  }
   const searchPage=page==="Overview"||page==="New Research";
   if(auth===null) return <div className="login-shell"><div className="login-card"><Orbit size={36}/><h1>OmniResearch<i>.</i></h1><p>Checking secure session…</p></div></div>;
   if(auth===false) return <div className="login-shell"><form className="login-card" onSubmit={login}><Orbit size={36}/><div className="eyebrow">SECURE WORKSPACE</div><h1>OmniResearch<i>.</i></h1><p>Sign in to access research and AI tools.</p><ErrorNotice message={error}/><label>Username<input value={loginUsername} onChange={e=>setLoginUsername(e.target.value)} autoComplete="username" required/></label><label>Password<input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} autoComplete="current-password" required/></label><button className="button primary" type="submit">Sign in <ArrowUpRight size={17}/></button></form></div>;
