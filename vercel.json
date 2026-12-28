@@ -1,0 +1,6 @@
+{
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "OmniResearch-AI/frontend/dist",
+  "rewrites": [{"source": "/(.*)", "destination": "/index.html"}]
+}

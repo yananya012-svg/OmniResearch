@@ -1,0 +1,7 @@
+{
+  "name": "omniresearch-deployment",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix OmniResearch-AI/frontend install && npm --prefix OmniResearch-AI/frontend run build"
+  }
+}
