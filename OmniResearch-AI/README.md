@@ -73,12 +73,13 @@ The tests use temporary data and mocked Gemini/Tavily calls, so no API keys are 
 - Backend/API: https://omniresearch-api.onrender.com
 - API health: https://omniresearch-api.onrender.com/api/health
 
-The public deployment uses server-side login, HTTP rate limits and protected API routes. Vercel proxies `/api/*` requests to Render so browser API calls and the HttpOnly session cookie stay same-origin, avoiding third-party-cookie restrictions. The backend still allows the exact Vercel origin with credentialed CORS for direct cross-origin use. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
+The public deployment uses server-side login, HTTP rate limits and protected API routes. Session cookies and server-side session records expire after 24 hours. Vercel proxies `/api/*` requests to Render so browser API calls and the HttpOnly session cookie stay same-origin, avoiding third-party-cookie restrictions. The backend still allows the exact Vercel origin with credentialed CORS for direct cross-origin use. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
 
 ### Production hosting limitations
 
 - Render Free Web Services spin down after inactivity and may take 50 seconds or more to start.
 - The deployed filesystem is ephemeral unless a paid persistent disk is configured. SQLite documents, messages and reports are not guaranteed to survive restarts or redeployments.
+- Session records are stored in that same SQLite database. A Render Free spin-down, restart or redeploy can invalidate a session before its 24-hour expiry; use persistent storage to preserve sessions across service restarts.
 - ChromaDB's local embedding cache and uploaded document vectors may be lost on Render restarts/deployments unless persistent storage is configured.
 - FastAPI in-process background tasks are not durable across Restarts. Do not use the free hosting setup for production-grade jobs.
 - Vercel serves the React build; API secrets remain in Render, not Vercel.

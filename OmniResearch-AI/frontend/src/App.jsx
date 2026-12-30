@@ -1,6 +1,6 @@
-import {useState, useEffect, useRef} from "react";
+import {useState, useEffect, useRef, useCallback} from "react";
 import {Orbit, LayoutDashboard, Search, MessageSquare, Files, Network, FileText, History, ArrowUpRight, Globe, Sparkles, ShieldCheck, Menu, X, Database, Layers, UploadCloud, Send, Trash2, Download, ChevronDown, CheckCircle2, Clock, AlertCircle, BookOpen, Plus} from "lucide-react";
-import {api, API, downloadPdf} from "./api";
+import {api, API, ApiError, downloadPdf} from "./api";
 import "./App.css";
 
 const pages = [
@@ -76,6 +76,7 @@ export default function App(){
   const [uploading,setUploading]=useState(false);
   const [file,setFile]=useState(null);
   const [auth,setAuth]=useState(null);
+  const [authError,setAuthError]=useState("");
   const [loginUsername,setLoginUsername]=useState("");
   const [loginPassword,setLoginPassword]=useState("");
   const uploadRef=useRef(null);
@@ -89,6 +90,18 @@ export default function App(){
     setDocs(d);setJobs(j);setMsgs(m);
     return j;
   }
+  const checkSession=useCallback(async()=>{
+    setAuthError("");
+    try{
+      setAuth(await api("/api/auth/me"));
+    }catch(e){
+      setAuth(false);
+      if(e instanceof ApiError&&e.status===401)return;
+      setAuthError(e instanceof ApiError&&(e.status===null||e.status>=500)
+        ?"Backend temporarily unavailable. Your session could not be checked. Try again."
+        :e.message);
+    }
+  },[]);
   useEffect(()=>{
     let cancelled=false;
     async function initial(){
@@ -116,9 +129,7 @@ export default function App(){
     return()=>{cancelled=true;clearInterval(timer);};
   },[selectedJobId,job?.status]);
   useEffect(()=>{if(page==="AI Chat")chatBottom.current?.scrollIntoView({block:"nearest"});},[msgs,sending,page]);
-  useEffect(()=>{
-    api("/api/auth/me").then(setAuth).catch(()=>setAuth(false));
-  },[]);
+  useEffect(()=>{checkSession();},[checkSession]);
 
   async function start(e){
     e.preventDefault();if(starting||activeJob(job))return;setStarting(true);setError("");setNotice("");
@@ -159,7 +170,7 @@ export default function App(){
   async function reload(){try{await refresh();setNotice("Workspace refreshed.");setError("");}catch(e){setError(e.message);}
   }
   async function login(e){
-    e.preventDefault();setError("");
+    e.preventDefault();setError("");setAuthError("");
     try{
       const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({username:loginUsername,password:loginPassword})});
       setAuth(result);setLoginPassword("");await refresh();
@@ -171,7 +182,7 @@ export default function App(){
   }
   const searchPage=page==="Overview"||page==="New Research";
   if(auth===null) return <div className="login-shell"><div className="login-card"><Orbit size={36}/><h1>OmniResearch<i>.</i></h1><p>Checking secure session…</p></div></div>;
-  if(auth===false) return <div className="login-shell"><form className="login-card" onSubmit={login}><Orbit size={36}/><div className="eyebrow">SECURE WORKSPACE</div><h1>OmniResearch<i>.</i></h1><p>Sign in to access research and AI tools.</p><ErrorNotice message={error}/><label>Username<input value={loginUsername} onChange={e=>setLoginUsername(e.target.value)} autoComplete="username" required/></label><label>Password<input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} autoComplete="current-password" required/></label><button className="button primary" type="submit">Sign in <ArrowUpRight size={17}/></button></form></div>;
+  if(auth===false) return <div className="login-shell"><form className="login-card" onSubmit={login}><Orbit size={36}/><div className="eyebrow">SECURE WORKSPACE</div><h1>OmniResearch<i>.</i></h1><p>Sign in to access research and AI tools.</p><ErrorNotice message={authError||error}/>{authError&&<button className="button subtle" type="button" onClick={checkSession}>Retry session check</button>}<label>Username<input value={loginUsername} onChange={e=>setLoginUsername(e.target.value)} autoComplete="username" required/></label><label>Password<input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} autoComplete="current-password" required/></label><button className="button primary" type="submit">Sign in <ArrowUpRight size={17}/></button></form></div>;
   return <div className="app-shell">
     {menu&&<button className="backdrop" onClick={()=>setMenu(false)} aria-label="Close sidebar"/>}
     <aside className={"sidebar "+(menu?"open":"")}>

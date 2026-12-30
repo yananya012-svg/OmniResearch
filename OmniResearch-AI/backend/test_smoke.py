@@ -2,6 +2,10 @@
 import os
 import tempfile
 import unittest
+import hashlib
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from http.cookies import SimpleCookie
 from unittest.mock import patch
 from pathlib import Path
 
@@ -50,18 +54,39 @@ class SmokeTests(unittest.TestCase):
         )
         self.assertEqual(response.headers["access-control-allow-credentials"], "true")
 
-    def test_secure_login_cookie_attributes(self):
-        with TestClient(app) as client:
+    def test_secure_login_cookie_expires_in_24_hours_and_session_survives_requests(self):
+        with TestClient(app, base_url="https://testserver") as client:
             with patch.object(config, "COOKIE_SECURE", True):
+                issued_before = datetime.now(timezone.utc)
                 response = client.post(
                     "/api/auth/login",
                     json={"username": "test-user", "password": "test-password"},
                 )
-        cookie = response.headers["set-cookie"].lower()
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("httponly", cookie)
-        self.assertIn("secure", cookie)
-        self.assertIn("samesite=none", cookie)
+                issued_after = datetime.now(timezone.utc)
+            self.assertEqual(response.status_code, 200)
+            cookie = SimpleCookie()
+            cookie.load(response.headers["set-cookie"])
+            session_cookie = cookie["omni_session"]
+            self.assertTrue(session_cookie["httponly"])
+            self.assertTrue(session_cookie["secure"])
+            self.assertEqual(session_cookie["samesite"].lower(), "none")
+            self.assertEqual(session_cookie["max-age"], "86400")
+            cookie_expiry = parsedate_to_datetime(session_cookie["expires"])
+            self.assertGreater(cookie_expiry, issued_before + timedelta(hours=23, minutes=59))
+            self.assertLessEqual(cookie_expiry, issued_after + timedelta(hours=24, seconds=1))
+
+            token = response.cookies.get("omni_session")
+            token_hash = hashlib.sha256(token.encode()).hexdigest()
+            with storage.connection() as db:
+                row = db.execute(
+                    "SELECT expires_at FROM sessions WHERE token_hash=?",
+                    (token_hash,),
+                ).fetchone()
+            server_expiry = datetime.fromisoformat(row["expires_at"])
+            self.assertGreater(server_expiry, issued_before + timedelta(hours=23, minutes=59))
+            self.assertLessEqual(server_expiry, issued_after + timedelta(hours=24, seconds=1))
+            self.assertEqual(client.get("/api/auth/me").status_code, 200)
+            self.assertEqual(client.get("/api/auth/me").status_code, 200)
 
     def test_validation(self):
         self.assertEqual(self.client.post("/api/chat", json={"message":"  ", "mode":"general"}).status_code, 422)

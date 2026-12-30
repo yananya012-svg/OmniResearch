@@ -1,5 +1,14 @@
 const configuredApi = import.meta.env.VITE_API_URL || "http://localhost:8000";
 export const API = import.meta.env.DEV ? configuredApi.replace(/\/$/, "") : "";
+
+export class ApiError extends Error {
+  constructor(message, status = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export async function api(path, options = {}) {
   let response;
   try {
@@ -8,12 +17,15 @@ export async function api(path, options = {}) {
       credentials: "include",
       headers: {...(!(options.body instanceof FormData) && options.body ? {"Content-Type":"application/json"} : {}), ...options.headers},
     });
-  } catch { throw new Error("Backend is unreachable. Start FastAPI on port 8000 and check CORS."); }
+  } catch {
+    throw new ApiError("Backend is temporarily unreachable. Please retry.");
+  }
   if (!response.ok) {
     let payload;
     try { payload = await response.json(); } catch { /* non-JSON response */ }
     const detail = payload?.detail;
-    throw new Error(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(d=>d.msg).join("; ") : "Request failed ("+response.status+")");
+    const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(d=>d.msg).join("; ") : "Request failed ("+response.status+")";
+    throw new ApiError(message, response.status);
   }
   return response.json();
 }

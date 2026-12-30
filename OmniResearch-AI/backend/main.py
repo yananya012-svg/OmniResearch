@@ -32,6 +32,7 @@ app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_credentials=True, allow_methods=["GET","POST","DELETE","OPTIONS"], allow_headers=["*"])
 
 SESSION_COOKIE = "omni_session"
+SESSION_TTL_SECONDS = 24 * 60 * 60
 RATE_BUCKETS = defaultdict(deque)
 
 def client_ip(request):
@@ -201,11 +202,11 @@ def login(body: AuthRequest, response: Response):
         raise HTTPException(401, "Invalid username or password.")
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    expires = datetime.now(timezone.utc) + timedelta(hours=12)
+    expires = datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
     storage.create_session(token_hash, config.AUTH_USERNAME, expires.isoformat())
     response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=config.COOKIE_SECURE,
                         samesite="none" if config.COOKIE_SECURE else "lax",
-                        max_age=43200, expires=43200, path="/")
+                        max_age=SESSION_TTL_SECONDS, expires=SESSION_TTL_SECONDS, path="/")
     return {"authenticated": True, "username": config.AUTH_USERNAME}
 
 @app.get("/api/auth/me")
