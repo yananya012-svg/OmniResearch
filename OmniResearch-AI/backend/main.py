@@ -45,6 +45,9 @@ async def protect_usage(request: Request, call_next):
     method = request.method.upper()
     if not path.startswith("/api/"):
         return await call_next(request)
+    origin = request.headers.get("origin")
+    if method in {"POST", "PUT", "PATCH", "DELETE"} and origin and origin not in config.CORS_ORIGINS:
+        return JSONResponse(status_code=403, content={"detail":"Request origin is not allowed."})
     now = time.time()
     if method == "POST" and path == "/api/auth/login":
         limit, window = 5, 600
@@ -67,14 +70,41 @@ async def protect_usage(request: Request, call_next):
     return await call_next(request)
 
 def require_auth(request: Request):
+    if config.COOKIE_SECURE and not config.SESSION_DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Persistent session storage is not configured.")
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=401, detail="Sign in required.")
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    username = storage.valid_session(token_hash)
+    try:
+        username = storage.valid_session(token_hash)
+    except storage.SessionStoreUnavailable as exc:
+        logger.warning("Session database is temporarily unavailable")
+        raise HTTPException(status_code=503, detail="Session service is temporarily unavailable. Please retry.") from exc
     if not username:
         raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
     return username
+
+def csrf_for_session(token: str) -> str:
+    if not config.SESSION_SECRET:
+        raise HTTPException(status_code=503, detail="Session security is not configured.")
+    return hmac.new(
+        config.SESSION_SECRET.encode(),
+        b"csrf:" + token.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+def require_csrf(request: Request):
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        return True
+    if not config.SESSION_SECRET:
+        raise HTTPException(status_code=503, detail="Session security is not configured.")
+    supplied = request.headers.get("x-csrf-token", "")
+    expected = csrf_for_session(token)
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=403, detail="CSRF validation failed.")
+    return True
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=3, max_length=2000)
@@ -100,7 +130,8 @@ def home():
 @app.get("/api/health")
 def health():
     return {"status": "online", "gemini_configured": bool(config.GEMINI_API_KEY),
-            "web_configured": bool(config.TAVILY_API_KEY)}
+            "web_configured": bool(config.TAVILY_API_KEY),
+            "session_store_configured": bool(config.SESSION_DATABASE_URL)}
 
 @app.get("/api/agents")
 def agents(username: str = Depends(require_auth)):
@@ -111,7 +142,8 @@ def documents(username: str = Depends(require_auth)):
     return storage.documents()
 
 @app.post("/api/documents", status_code=201)
-def upload(file: UploadFile = File(...), username: str = Depends(require_auth)):
+def upload(file: UploadFile = File(...), username: str = Depends(require_auth),
+           csrf_valid: bool = Depends(require_csrf)):
     name = file.filename or "unknown"
     raw = file.file.read(config.MAX_UPLOAD + 1)
     file.file.close()
@@ -128,7 +160,8 @@ def upload(file: UploadFile = File(...), username: str = Depends(require_auth)):
         raise HTTPException(503, "Indexing failed. Check Chroma dependencies, internet and backend logs. First upload downloads an embedding model.") from exc
 
 @app.delete("/api/documents/{doc_id}")
-def delete(doc_id: str, username: str = Depends(require_auth)):
+def delete(doc_id: str, username: str = Depends(require_auth),
+           csrf_valid: bool = Depends(require_csrf)):
     if not any(d["id"] == doc_id for d in storage.documents()):
         raise HTTPException(404, "Document not found.")
     rag.delete(doc_id)
@@ -139,12 +172,13 @@ def history(username: str = Depends(require_auth)):
     return storage.messages()
 
 @app.delete("/api/chat")
-def clear_chat(username: str = Depends(require_auth)):
+def clear_chat(username: str = Depends(require_auth), csrf_valid: bool = Depends(require_csrf)):
     storage.clear_chat()
     return {"deleted": True}
 
 @app.post("/api/chat")
-def send_chat(body: ChatRequest, username: str = Depends(require_auth)):
+def send_chat(body: ChatRequest, username: str = Depends(require_auth),
+              csrf_valid: bool = Depends(require_csrf)):
     try:
         return chat.reply(body.message, body.mode)
     except ServiceError as exc:
@@ -154,7 +188,8 @@ def send_chat(body: ChatRequest, username: str = Depends(require_auth)):
         raise HTTPException(503, "Chat failed. Check backend logs and dependencies.") from exc
 
 @app.post("/api/research", status_code=202)
-def start(body: ResearchRequest, background: BackgroundTasks, username: str = Depends(require_auth)):
+def start(body: ResearchRequest, background: BackgroundTasks, username: str = Depends(require_auth),
+          csrf_valid: bool = Depends(require_csrf)):
     if not config.GEMINI_API_KEY:
         raise HTTPException(503, "Set GEMINI_API_KEY in backend/.env and restart.")
     if body.source_mode != "documents" and not config.TAVILY_API_KEY:
@@ -196,6 +231,10 @@ class AuthRequest(BaseModel):
 def login(body: AuthRequest, response: Response):
     if not config.AUTH_USERNAME or not config.AUTH_PASSWORD:
         raise HTTPException(503, "Server authentication is not configured.")
+    if not config.SESSION_SECRET:
+        raise HTTPException(503, "Session security is not configured.")
+    if config.COOKIE_SECURE and not config.SESSION_DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Persistent session storage is not configured.")
     username_ok = hmac.compare_digest(body.username.strip(), config.AUTH_USERNAME)
     password_ok = hmac.compare_digest(body.password, config.AUTH_PASSWORD)
     if not (username_ok and password_ok):
@@ -203,20 +242,32 @@ def login(body: AuthRequest, response: Response):
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     expires = datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
-    storage.create_session(token_hash, config.AUTH_USERNAME, expires.isoformat())
+    try:
+        storage.create_session(token_hash, config.AUTH_USERNAME, expires.isoformat())
+    except storage.SessionStoreUnavailable as exc:
+        logger.warning("Session database is temporarily unavailable")
+        raise HTTPException(status_code=503, detail="Session service is temporarily unavailable. Please retry.") from exc
     response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=config.COOKIE_SECURE,
-                        samesite="none" if config.COOKIE_SECURE else "lax",
+                        samesite="lax",
                         max_age=SESSION_TTL_SECONDS, expires=SESSION_TTL_SECONDS, path="/")
-    return {"authenticated": True, "username": config.AUTH_USERNAME}
+    return {"authenticated": True, "username": config.AUTH_USERNAME,
+            "csrf_token": csrf_for_session(token)}
 
 @app.get("/api/auth/me")
-def auth_me(username: str = Depends(require_auth)):
-    return {"authenticated": True, "username": username}
+def auth_me(request: Request, username: str = Depends(require_auth)):
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    return {"authenticated": True, "username": username, "csrf_token": csrf_for_session(token)}
 
 @app.post("/api/auth/logout")
-def logout(request: Request, response: Response):
+def logout(request: Request, response: Response, csrf_valid: bool = Depends(require_csrf)):
     token = request.cookies.get(SESSION_COOKIE)
     if token:
-        storage.revoke_session(hashlib.sha256(token.encode()).hexdigest())
-    response.delete_cookie(SESSION_COOKIE, path="/", samesite="none" if config.COOKIE_SECURE else "lax")
+        try:
+            storage.revoke_session(hashlib.sha256(token.encode()).hexdigest())
+        except storage.SessionStoreUnavailable as exc:
+            logger.warning("Session database is temporarily unavailable")
+            raise HTTPException(status_code=503, detail="Session service is temporarily unavailable. Please retry.") from exc
+    response.delete_cookie(SESSION_COOKIE, path="/", samesite="lax")
     return {"authenticated": False}

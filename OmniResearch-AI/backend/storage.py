@@ -4,7 +4,17 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
-from config import DATA, AGENTS
+import config
+
+DATA = config.DATA
+AGENTS = config.AGENTS
+
+
+class SessionStoreUnavailable(RuntimeError):
+    pass
+
+
+_SESSION_SCHEMA_READY = False
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -18,6 +28,41 @@ def connection():
             yield db
     finally:
         db.close()
+
+@contextmanager
+def session_connection():
+    global _SESSION_SCHEMA_READY
+    if not config.SESSION_DATABASE_URL:
+        with connection() as db:
+            yield db
+        return
+
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise SessionStoreUnavailable("PostgreSQL session support is unavailable.") from exc
+
+    try:
+        with psycopg.connect(
+            config.SESSION_DATABASE_URL,
+            connect_timeout=10,
+            row_factory=dict_row,
+        ) as db:
+            if not _SESSION_SCHEMA_READY:
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS omni_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        username TEXT NOT NULL,
+                        expires_at TIMESTAMPTZ NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                """)
+            yield db
+    except psycopg.Error as exc:
+        raise SessionStoreUnavailable("The external session database is unavailable.") from exc
+    else:
+        _SESSION_SCHEMA_READY = True
 
 def init_db():
     with connection() as db:
@@ -116,16 +161,36 @@ def update_agent(job_id, agent, status, detail):
         db.execute("UPDATE jobs SET activity=? WHERE id=?", (json.dumps(activity), job_id))
 
 def create_session(token_hash, username, expires_at):
-    with connection() as db:
+    if config.SESSION_DATABASE_URL:
+        with session_connection() as db:
+            db.execute("DELETE FROM omni_sessions WHERE expires_at <= now()")
+            db.execute(
+                "INSERT INTO omni_sessions(token_hash,username,expires_at,created_at) "
+                "VALUES(%s,%s,%s,now())",
+                (token_hash, username, datetime.fromisoformat(expires_at)),
+            )
+        return
+    with session_connection() as db:
         db.execute("INSERT INTO sessions(token_hash,username,expires_at,created_at) VALUES(?,?,?,?)",
                    (token_hash, username, expires_at, now()))
 
 def valid_session(token_hash):
-    with connection() as db:
+    if config.SESSION_DATABASE_URL:
+        with session_connection() as db:
+            row = db.execute(
+                "SELECT username FROM omni_sessions WHERE token_hash=%s AND expires_at>now()",
+                (token_hash,),
+            ).fetchone()
+        return row["username"] if row else None
+    with session_connection() as db:
         row = db.execute("SELECT username FROM sessions WHERE token_hash=? AND expires_at>?",
                          (token_hash, now())).fetchone()
     return dict(row)["username"] if row else None
 
 def revoke_session(token_hash):
-    with connection() as db:
+    if config.SESSION_DATABASE_URL:
+        with session_connection() as db:
+            db.execute("DELETE FROM omni_sessions WHERE token_hash=%s", (token_hash,))
+        return
+    with session_connection() as db:
         db.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))

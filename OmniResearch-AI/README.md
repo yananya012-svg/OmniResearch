@@ -75,11 +75,23 @@ The tests use temporary data and mocked Gemini/Tavily calls, so no API keys are 
 
 The public deployment uses server-side login, HTTP rate limits and protected API routes. Session cookies and server-side session records expire after 24 hours. Vercel proxies `/api/*` requests to Render so browser API calls and the HttpOnly session cookie stay same-origin, avoiding third-party-cookie restrictions. The backend still allows the exact Vercel origin with credentialed CORS for direct cross-origin use. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
 
+### Free session persistence setup
+
+Render Free storage is ephemeral, so production sessions use a separate PostgreSQL database. The application stores only a hash of each random session token, its username and its expiry; logout deletes the matching record. CSRF tokens are HMAC-derived from `OMNI_SESSION_SECRET`, which must remain stable.
+
+1. Create a free PostgreSQL project with [Neon](https://neon.com/pricing). Its free plan is currently listed as permanent and includes 1 GB per project; Neon compute may scale to zero while idle.
+2. In Neon, copy the pooled connection string and ensure SSL is required.
+3. In the Render service dashboard, add `SESSION_DATABASE_URL` and paste the connection string directly into that secret field. Never commit or share it.
+4. Confirm `OMNI_SESSION_SECRET` is present in Render and leave it unchanged. The Blueprint generates it automatically for new deployments.
+5. Save the environment change and deploy. The backend creates its `omni_sessions` table automatically. `/api/health` reports `session_store_configured: true` when the URL is present.
+
+If the database is not configured, production login returns 503 rather than silently using Render's ephemeral SQLite session table. A Neon cold start can also cause a temporary 503; retry after the database wakes. Other workspace data (documents, chats, reports and Chroma vectors) remains on the existing SQLite/filesystem and is still subject to Render Free filesystem loss.
+
 ### Production hosting limitations
 
 - Render Free Web Services spin down after inactivity and may take 50 seconds or more to start.
 - The deployed filesystem is ephemeral unless a paid persistent disk is configured. SQLite documents, messages and reports are not guaranteed to survive restarts or redeployments.
-- Session records are stored in that same SQLite database. A Render Free spin-down, restart or redeploy can invalidate a session before its 24-hour expiry; use persistent storage to preserve sessions across service restarts.
+- Session records are stored in the external free PostgreSQL database once `SESSION_DATABASE_URL` is configured, so Render service restarts do not invalidate them. Neon Free may scale compute to zero while idle, so the first connection can be slower.
 - ChromaDB's local embedding cache and uploaded document vectors may be lost on Render restarts/deployments unless persistent storage is configured.
 - FastAPI in-process background tasks are not durable across Restarts. Do not use the free hosting setup for production-grade jobs.
 - Vercel serves the React build; API secrets remain in Render, not Vercel.

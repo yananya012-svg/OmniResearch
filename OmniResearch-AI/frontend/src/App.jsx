@@ -97,7 +97,8 @@ export default function App(){
     }catch(e){
       setAuth(false);
       if(e instanceof ApiError&&e.status===401)return;
-      setAuthError(e instanceof ApiError&&(e.status===null||e.status>=500)
+      const missingSessionStore=e instanceof ApiError&&e.status===503&&e.message.includes("not configured");
+      setAuthError(!missingSessionStore&&e instanceof ApiError&&(e.status===null||e.status>=500)
         ?"Backend temporarily unavailable. Your session could not be checked. Try again."
         :e.message);
     }

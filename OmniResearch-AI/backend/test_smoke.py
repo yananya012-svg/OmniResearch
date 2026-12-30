@@ -13,6 +13,9 @@ TMP = tempfile.TemporaryDirectory()
 os.environ["OMNI_DATA_DIR"] = TMP.name
 os.environ["OMNI_AUTH_USERNAME"] = "test-user"
 os.environ["OMNI_AUTH_PASSWORD"] = "test-password"
+os.environ["OMNI_SESSION_SECRET"] = "test-session-secret"
+os.environ["SESSION_DATABASE_URL"] = ""
+os.environ["COOKIE_SECURE"] = "false"
 
 from fastapi.testclient import TestClient
 import storage
@@ -27,7 +30,8 @@ class SmokeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.client_context = TestClient(app)
         cls.client = cls.client_context.__enter__()
-        cls.client.post("/api/auth/login", json={"username":"test-user","password":"test-password"})
+        response = cls.client.post("/api/auth/login", json={"username":"test-user","password":"test-password"})
+        cls.client.headers.update({"X-CSRF-Token": response.json()["csrf_token"]})
     @classmethod
     def tearDownClass(cls):
         cls.client_context.__exit__(None, None, None)
@@ -44,7 +48,7 @@ class SmokeTests(unittest.TestCase):
             headers={
                 "Origin": "https://omniresearch-ai-mu.vercel.app",
                 "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
+                "Access-Control-Request-Headers": "content-type,x-csrf-token",
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -53,40 +57,135 @@ class SmokeTests(unittest.TestCase):
             "https://omniresearch-ai-mu.vercel.app",
         )
         self.assertEqual(response.headers["access-control-allow-credentials"], "true")
+        self.assertIn("x-csrf-token", response.headers["access-control-allow-headers"])
 
     def test_secure_login_cookie_expires_in_24_hours_and_session_survives_requests(self):
-        with TestClient(app, base_url="https://testserver") as client:
-            with patch.object(config, "COOKIE_SECURE", True):
+        sessions = {}
+
+        class FakeResult:
+            def __init__(self, row=None):
+                self.row = row
+
+            def fetchone(self):
+                return self.row
+
+        class FakePostgresConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def execute(self, query, params=()):
+                if query.startswith("INSERT INTO omni_sessions"):
+                    sessions[params[0]] = (params[1], params[2])
+                    return FakeResult()
+                if query.startswith("SELECT username FROM omni_sessions"):
+                    username, expires_at = sessions.get(params[0], (None, None))
+                    if expires_at and expires_at > datetime.now(timezone.utc):
+                        return FakeResult({"username": username})
+                    return FakeResult()
+                if query.startswith("DELETE FROM omni_sessions WHERE token_hash"):
+                    sessions.pop(params[0], None)
+                    return FakeResult()
+                if query.startswith("DELETE FROM omni_sessions WHERE expires_at"):
+                    expired = [
+                        token_hash for token_hash, (_, expires_at) in sessions.items()
+                        if expires_at <= datetime.now(timezone.utc)
+                    ]
+                    for token_hash in expired:
+                        sessions.pop(token_hash, None)
+                return FakeResult()
+
+        def connect(*args, **kwargs):
+            return FakePostgresConnection()
+
+        with (
+            patch.object(storage, "_SESSION_SCHEMA_READY", False),
+            patch.object(config, "COOKIE_SECURE", True),
+            patch.object(config, "SESSION_DATABASE_URL", "postgresql://test.invalid/omni"),
+            patch("psycopg.connect", side_effect=connect),
+        ):
+            with TestClient(app, base_url="https://testserver") as client:
                 issued_before = datetime.now(timezone.utc)
                 response = client.post(
                     "/api/auth/login",
                     json={"username": "test-user", "password": "test-password"},
                 )
                 issued_after = datetime.now(timezone.utc)
-            self.assertEqual(response.status_code, 200)
-            cookie = SimpleCookie()
-            cookie.load(response.headers["set-cookie"])
-            session_cookie = cookie["omni_session"]
-            self.assertTrue(session_cookie["httponly"])
-            self.assertTrue(session_cookie["secure"])
-            self.assertEqual(session_cookie["samesite"].lower(), "none")
-            self.assertEqual(session_cookie["max-age"], "86400")
-            cookie_expiry = parsedate_to_datetime(session_cookie["expires"])
-            self.assertGreater(cookie_expiry, issued_before + timedelta(hours=23, minutes=59))
-            self.assertLessEqual(cookie_expiry, issued_after + timedelta(hours=24, seconds=1))
+                self.assertEqual(response.status_code, 200)
+                cookie = SimpleCookie()
+                cookie.load(response.headers["set-cookie"])
+                session_cookie = cookie["omni_session"]
+                self.assertTrue(session_cookie["httponly"])
+                self.assertTrue(session_cookie["secure"])
+                self.assertEqual(session_cookie["samesite"].lower(), "lax")
+                self.assertEqual(session_cookie["max-age"], "86400")
+                cookie_expiry = parsedate_to_datetime(session_cookie["expires"])
+                self.assertGreater(cookie_expiry, issued_before + timedelta(hours=23, minutes=59))
+                self.assertLessEqual(cookie_expiry, issued_after + timedelta(hours=24, seconds=1))
 
-            token = response.cookies.get("omni_session")
-            token_hash = hashlib.sha256(token.encode()).hexdigest()
-            with storage.connection() as db:
-                row = db.execute(
-                    "SELECT expires_at FROM sessions WHERE token_hash=?",
-                    (token_hash,),
-                ).fetchone()
-            server_expiry = datetime.fromisoformat(row["expires_at"])
-            self.assertGreater(server_expiry, issued_before + timedelta(hours=23, minutes=59))
-            self.assertLessEqual(server_expiry, issued_after + timedelta(hours=24, seconds=1))
-            self.assertEqual(client.get("/api/auth/me").status_code, 200)
-            self.assertEqual(client.get("/api/auth/me").status_code, 200)
+                token = response.cookies.get("omni_session")
+                token_hash = hashlib.sha256(token.encode()).hexdigest()
+                server_expiry = sessions[token_hash][1]
+                self.assertGreater(server_expiry, issued_before + timedelta(hours=23, minutes=59))
+                self.assertLessEqual(server_expiry, issued_after + timedelta(hours=24, seconds=1))
+
+            with TestClient(app, base_url="https://testserver") as restarted_client:
+                cookie_header = {"Cookie": "omni_session=" + token}
+                auth = restarted_client.get("/api/auth/me", headers=cookie_header)
+                self.assertEqual(auth.status_code, 200, auth.text)
+                self.assertEqual(auth.json()["username"], "test-user")
+                logout = restarted_client.post(
+                    "/api/auth/logout",
+                    headers={**cookie_header, "X-CSRF-Token": auth.json()["csrf_token"]},
+                )
+                self.assertEqual(logout.status_code, 200)
+
+            with TestClient(app, base_url="https://testserver") as replay_client:
+                response = replay_client.get(
+                    "/api/auth/me",
+                    headers={"Cookie": "omni_session=" + token},
+                )
+                self.assertEqual(response.status_code, 401)
+
+    def test_csrf_blocks_missing_tokens_and_untrusted_origins(self):
+        missing_token = self.client.post(
+            "/api/chat",
+            json={"message": "Test message", "mode": "general"},
+            headers={"X-CSRF-Token": ""},
+        )
+        self.assertEqual(missing_token.status_code, 403)
+
+        untrusted_origin = self.client.post(
+            "/api/chat",
+            json={"message": "Test message", "mode": "general"},
+            headers={"Origin": "https://not-omniresearch.example"},
+        )
+        self.assertEqual(untrusted_origin.status_code, 403)
+
+    def test_session_database_failure_is_temporary_service_error(self):
+        import psycopg
+
+        with patch.object(config, "COOKIE_SECURE", True), \
+             patch.object(config, "SESSION_DATABASE_URL", "postgresql://test.invalid/omni"), \
+             patch("psycopg.connect", side_effect=psycopg.OperationalError("database unavailable")):
+            response = self.client.post(
+                "/api/auth/login",
+                json={"username": "test-user", "password": "test-password"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("temporarily unavailable", response.json()["detail"])
+
+    def test_production_requires_external_session_database(self):
+        with patch.object(config, "COOKIE_SECURE", True), \
+             patch.object(config, "SESSION_DATABASE_URL", ""):
+            response = self.client.post(
+                "/api/auth/login",
+                json={"username": "test-user", "password": "test-password"},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Persistent session storage", response.json()["detail"])
 
     def test_validation(self):
         self.assertEqual(self.client.post("/api/chat", json={"message":"  ", "mode":"general"}).status_code, 422)

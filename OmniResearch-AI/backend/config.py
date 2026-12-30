@@ -18,10 +18,12 @@ _configured_cors_origins = [
 CORS_ORIGINS = list(dict.fromkeys([
     *_configured_cors_origins,
     "https://omniresearch-ai-mu.vercel.app",
+    "https://omniresearch-api.onrender.com",
 ]))
 AUTH_USERNAME = os.getenv("OMNI_AUTH_USERNAME", "").strip()
 AUTH_PASSWORD = os.getenv("OMNI_AUTH_PASSWORD", "").strip()
 SESSION_SECRET = os.getenv("OMNI_SESSION_SECRET", "").strip()
+SESSION_DATABASE_URL = os.getenv("SESSION_DATABASE_URL", "").strip()
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").strip().lower() == "true"
 MAX_UPLOAD = 10 * 1024 * 1024
 AGENTS = ["Planner Agent", "Web Research Agent", "Document Agent", "Verification Agent", "Report Writer Agent"]

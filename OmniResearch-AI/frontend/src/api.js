@@ -9,25 +9,43 @@ export class ApiError extends Error {
   }
 }
 
+let csrfToken = "";
+
+function isStateChanging(method) {
+  return !["GET", "HEAD", "OPTIONS"].includes(method);
+}
+
 export async function api(path, options = {}) {
   let response;
+  const method = (options.method || "GET").toUpperCase();
+  const headers = {
+    ...(!(options.body instanceof FormData) && options.body ? {"Content-Type":"application/json"} : {}),
+    ...options.headers,
+  };
+  if (csrfToken && isStateChanging(method) && path !== "/api/auth/login") {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
   try {
     response = await fetch(API + path, {
       ...options,
       credentials: "include",
-      headers: {...(!(options.body instanceof FormData) && options.body ? {"Content-Type":"application/json"} : {}), ...options.headers},
+      headers,
     });
   } catch {
     throw new ApiError("Backend is temporarily unreachable. Please retry.");
   }
   if (!response.ok) {
+    if (response.status === 401) csrfToken = "";
     let payload;
     try { payload = await response.json(); } catch { /* non-JSON response */ }
     const detail = payload?.detail;
     const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map(d=>d.msg).join("; ") : "Request failed ("+response.status+")";
     throw new ApiError(message, response.status);
   }
-  return response.json();
+  const result = await response.json();
+  if (typeof result.csrf_token === "string") csrfToken = result.csrf_token;
+  if (path === "/api/auth/logout") csrfToken = "";
+  return result;
 }
 
 export async function downloadPdf(path, filename) {
