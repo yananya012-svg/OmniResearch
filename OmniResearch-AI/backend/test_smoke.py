@@ -34,6 +34,35 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "online")
 
+    def test_production_cors_allows_credentials(self):
+        response = self.client.options(
+            "/api/auth/login",
+            headers={
+                "Origin": "https://omniresearch-ai-mu.vercel.app",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "https://omniresearch-ai-mu.vercel.app",
+        )
+        self.assertEqual(response.headers["access-control-allow-credentials"], "true")
+
+    def test_secure_login_cookie_attributes(self):
+        with TestClient(app) as client:
+            with patch.object(config, "COOKIE_SECURE", True):
+                response = client.post(
+                    "/api/auth/login",
+                    json={"username": "test-user", "password": "test-password"},
+                )
+        cookie = response.headers["set-cookie"].lower()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("httponly", cookie)
+        self.assertIn("secure", cookie)
+        self.assertIn("samesite=none", cookie)
+
     def test_validation(self):
         self.assertEqual(self.client.post("/api/chat", json={"message":"  ", "mode":"general"}).status_code, 422)
         self.assertEqual(self.client.post("/api/research", json={"topic":"AI research","mode":"invalid"}).status_code, 422)

@@ -73,7 +73,7 @@ The tests use temporary data and mocked Gemini/Tavily calls, so no API keys are 
 - Backend/API: https://omniresearch-api.onrender.com
 - API health: https://omniresearch-api.onrender.com/api/health
 
-The public deployment uses server-side login, HTTP rate limits and protected API routes. The frontend contains only the public backend URL. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
+The public deployment uses server-side login, HTTP rate limits and protected API routes. Vercel proxies `/api/*` requests to Render so browser API calls and the HttpOnly session cookie stay same-origin, avoiding third-party-cookie restrictions. The backend still allows the exact Vercel origin with credentialed CORS for direct cross-origin use. Gemini, Tavily, login credentials and session secrets are configured only in Render environment variables and are never committed.
 
 ### Production hosting limitations
 

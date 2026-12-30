@@ -1,4 +1,5 @@
-export const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const configuredApi = import.meta.env.VITE_API_URL || "http://localhost:8000";
+export const API = import.meta.env.DEV ? configuredApi.replace(/\/$/, "") : "";
 export async function api(path, options = {}) {
   let response;
   try {
